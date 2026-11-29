@@ -130,6 +130,22 @@ GitHub Actions + GHCR, no Docker Hub account needed: `docker/login-action` again
 
 ---
 
+### InfiniteTalk (MeiGen-AI, Apache-2.0) — audio-driven talking/rapping video from one photo (WORKING 2026-11-30)
+Official CLI (`generate_infinitetalk.py`) over SSH, not a ComfyUI node pack. Launcher: `music-video-generator/rap_clip/infinitetalk/`.
+- **Download only what you need (~93 GB), not the README commands (~252 GB):** full `Wan-AI/Wan2.1-I2V-14B-480P` (82 GB, fp32 shards), `MeiGen-AI/InfiniteTalk` → `single/infinitetalk.safetensors` only (9.95 GB; the repo is 168 GB of variants), `chinese-wav2vec2-base` configs + `model.safetensors` from `refs/pr/1`, lightx2v 4-step LoRA (0.32 GB, license unstated).
+- **RAM, not VRAM, is the real constraint:** loading the fp32 14B shards needs ~100 GB of *system* RAM. A40/A6000 pods are capped at ~50 GB container RAM (the host's 503 GB `free -g` is misleading) → process `Killed` while "Creating WanModel". Use **A100 80GB with `minMemoryInGb: 120`** (Community $1.19–1.39/hr).
+- **Dependencies are unpinned/missing in its requirements.txt** — lock them: torch 2.4.1+cu121, **diffusers 0.33.1** (0.31–0.32 lack `no_init_weights`; 0.34+ calls `torch.accelerator`, absent in torch 2.4), transformers 4.49.0, xfuser 0.4.1, plus `kokoro` (imported at top of the script, not listed) and `einops` (flash-attn dep, lost if flash-attn is installed `--no-deps`). Resolve offline with `uv pip compile --python-platform x86_64-manylinux_2_28 --python-version 3.10`, then `uv pip install -r` the lock. flash-attn 2.7.4.post1 has a prebuilt cp310/torch2.4/cu12 cxx11abiFALSE wheel — no compile.
+- **Free preflight that caught most bugs:** AST-scan every `from X import Y` in the repo against the locked wheels; grep wheels for torch-2.5+-only APIs; run `generate_infinitetalk.py --help` in setup and print its traceback on failure.
+- Output is exactly `<save_file>.mp4` — download by that name; never parse `ls` over an interactive SSH PTY (color codes broke the match and a finished video was lost with the pod).
+- Timing (A100): setup ~8–12 min, model load ~5 min, 5 s @480p 4-step ≈ 7–14 min render. Output 448×832 @25fps. User verdict: quality on par with HeyGen.
+
+### More RunPod gotchas (2026-11-30)
+- `allowedCudaVersions` (12.8+) silently rejects **every** Secure A40/A6000 ("no instances available with the requested specifications") even when stock shows High — omit it for datacenter GPUs; the 6-min ComfyUI health check catches truly incompatible drivers.
+- Hugging Face returns **429 for anonymous downloads from shared datacenter IPs** — wrap downloads in backoff retries (60→300 s, retry any error except RepositoryNotFound/EntryNotFound/Gated/401/403).
+- Pods have `RUNPOD_POD_ID` but **no `RUNPOD_API_KEY`**, so a pod-side `runpodctl remove pod` self-destruct can't authenticate; keep the termination guard on the Mac (and don't copy the account key onto rented hosts).
+- When a setup step fails, capture the *traceback*, not just `tail -n 40` — a long heredoc echoed by the ERR trap pushed the real error out of view.
+- Remotion on this Mac: bundled chrome-headless-shell 157 crashes ("Target closed") → `--browser-executable="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`; also out-of-swap (22 GB used after 15-day uptime) makes every Chrome launch fail — reboot.
+
 ## 5. Cost estimation — do it with real numbers, not memory
 
 - Always fetch **current** GPU pricing (`WebFetch` on `runpod.io/pricing`, or the `gpuTypes(input:{id}).lowestPrice` GraphQL query for live per-region stock+price) rather than recalling a number from earlier in a conversation or from training data — prices and stock both drift.
