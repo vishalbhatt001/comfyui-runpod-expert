@@ -139,6 +139,13 @@ Official CLI (`generate_infinitetalk.py`) over SSH, not a ComfyUI node pack. Lau
 - Output is exactly `<save_file>.mp4` — download by that name; never parse `ls` over an interactive SSH PTY (color codes broke the match and a finished video was lost with the pod).
 - Timing (A100): setup ~8–12 min, model load ~5 min, 5 s @480p 4-step ≈ 7–14 min render. Output 448×832 @25fps. User verdict: quality on par with HeyGen.
 
+### InfiniteTalk cost architecture (measured 2026-12-02)
+- **Network Volumes attach only to Secure Cloud pods** (docs: "only available for Pods in the Secure Cloud"; also region-locked, grow-only, $0.07/GB/month). For InfiniteTalk the volume saved ~6 min setup but forced Secure A100 at $2.19/hr vs Community $1.39 — net more expensive. Dropped.
+- **bf16 weight conversion is lossless here and halves download/RAM:** InfiniteTalk's loader builds WanModel in bf16 and `load_state_dict` copies fp32 into it (a round-to-nearest-even cast every load). Pre-casting with `tensor.to(torch.bfloat16)` is bit-identical — proven on the pod: all 1,633 tensors matched SHA1 fingerprints recorded at conversion time (`it_worker.py --checksum`). Converted on the Mac one shard at a time (~15 GB peak disk, ~14 min/shard) and published to a public HF repo (Apache-2.0 allows redistribution with notice); pods pull the bf16 shards under the original filenames — no loader change.
+- **Batch worker** (load the 14B pipeline once, loop over job JSONs with per-job status files): setup 6 -> 2 min, cost per 15 s clip $0.75 -> $0.47 (3 clips/pod, incl. checksum), ~$0.33 marginal per extra clip, ~14 min render per 15 s on A100 SXM.
+- A Docker image for the venv was **not** worth it: pulling an ~8-10 GB image costs about as long as the 1.5-2 min uv install it replaces.
+- Same weights + same seed still give different pixels run to run (PSNR ~27.5 dB on a 15 s re-render): GPU kernel non-determinism compounds across diffusion steps. Validate weights with checksums, quality by eye — never by output diffs.
+
 ### More RunPod gotchas (2026-11-30)
 - `allowedCudaVersions` (12.8+) silently rejects **every** Secure A40/A6000 ("no instances available with the requested specifications") even when stock shows High — omit it for datacenter GPUs; the 6-min ComfyUI health check catches truly incompatible drivers.
 - Hugging Face returns **429 for anonymous downloads from shared datacenter IPs** — wrap downloads in backoff retries (60→300 s, retry any error except RepositoryNotFound/EntryNotFound/Gated/401/403).
