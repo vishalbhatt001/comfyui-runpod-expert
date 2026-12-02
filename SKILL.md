@@ -146,6 +146,15 @@ Official CLI (`generate_infinitetalk.py`) over SSH, not a ComfyUI node pack. Lau
 - A Docker image for the venv was **not** worth it: pulling an ~8-10 GB image costs about as long as the 1.5-2 min uv install it replaces.
 - Same weights + same seed still give different pixels run to run (PSNR ~27.5 dB on a 15 s re-render): GPU kernel non-determinism compounds across diffusion steps. Validate weights with checksums, quality by eye — never by output diffs.
 
+### LongCat-Video-Avatar 1.6 (Meituan, MIT) — WORKING on one A100 (2026-12-02)
+Official CLI with `torchrun --nproc_per_node=1 --context_parallel_size=1` (README only shows 2 GPUs). Launcher: `music-video-generator/rap_clip/longcat/lc_launch.sh`.
+- 15 s @480p (5 segments = 413 frames @25 fps, trim after): setup 3 min (~59 GB, already bf16), render 12 min, **$0.46** on a Community A100 SXM — cheaper and more animated than InfiniteTalk (motion 4.69 vs 2.78; HeyGen 5.43). Portrait avatars get portrait buckets (480x832); continuation buffer is sized from the first frame.
+- Their `requirements_avatar.txt` pins **two packages that do not exist on PyPI** (`libsndfile1==0.0.1`, `tritonserverclient==0.0.6`) — neither is imported; drop them. Resolve offline with `uv pip compile` (torch 2.6.0+cu124, diffusers 0.35.1, transformers 4.41.0) and add **`setuptools`** (triton imports it at runtime; uv venvs ship without it). flash-attn 2.7.4.post1 prebuilt cp310/torch2.6 wheel; shipped config uses FA2, so A100 works (FA3 is Hopper-only).
+- `--mix_steps>0` (the official 1.6 command uses 4) **always loads loraA AND loraB** (code L116-129) although the README says the default "disables mixing" — download both.
+- `save_video_ffmpeg` uses `-shortest`: if the input audio is shorter than the generated video, ffmpeg stops reading and the frame pipe raises **BrokenPipeError after the whole render** (did not reproduce with macOS ffmpeg, did on the pod). Feed audio longer than the video and trim afterwards; run LongCat's own save function on a dummy 413-frame video during setup.
+- torchrun prints its own long wrapper traceback last — capture the FIRST traceback (and set `TORCHELASTIC_ERROR_FILE`), not `tail -n 40`.
+- It has its own vocal separator (Kim_Vocal_2 ONNX) and Whisper-large-v3 audio features.
+
 ### More RunPod gotchas (2026-11-30)
 - `allowedCudaVersions` (12.8+) silently rejects **every** Secure A40/A6000 ("no instances available with the requested specifications") even when stock shows High — omit it for datacenter GPUs; the 6-min ComfyUI health check catches truly incompatible drivers.
 - Hugging Face returns **429 for anonymous downloads from shared datacenter IPs** — wrap downloads in backoff retries (60→300 s, retry any error except RepositoryNotFound/EntryNotFound/Gated/401/403).
